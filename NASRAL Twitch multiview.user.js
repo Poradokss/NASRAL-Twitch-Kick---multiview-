@@ -2,9 +2,9 @@
 // @name         NASRAL Twitch, Kick - multiview
 // @name:ru      НАСРАЛ твич, кик - мультиокно
 // @namespace    NASRAL
-// @version      10.26
-// @description  Multiview custom features.
-// @description:ru   Мультиокно
+// @version      10.27
+// @description  Multiview 
+// @description:ru   Мультиокно 
 // @author       Poradokss
 // @match        https://www.twitch.tv/*
 // @match        https://player.twitch.tv/*
@@ -40,7 +40,7 @@ if (location.hostname.includes('player.kick.com') || location.hostname.includes(
 }
 
 // ==========================================
-// Парсер ссылок 
+// Парсер ссылок
 // ==========================================
 function parseStreamLink(raw) {
     try {
@@ -140,7 +140,7 @@ function buildStandaloneMultiView() {
     });
     eventIconBtn.innerHTML = '❄️ Эвент';
 
-    const nasralBtn = $C('button', { innerText: 'NASRAL', title: 'Запустить стримеров (mistafaker и maddyson первыми)' }, {
+    const nasralBtn = $C('button', { innerText: 'УЧАСТНИКИ', title: 'Запустить стримеров (mistafaker и maddyson первыми)' }, {
         ...btnStyle, background: '#e91916', color: '#fff', fontWeight: '900', letterSpacing: '0.5px'
     });
 
@@ -172,7 +172,7 @@ function buildStandaloneMultiView() {
         }
         updateStorage();
         updateActiveList();
-        nasralBtn.innerText = 'NASRAL';
+        nasralBtn.innerText = 'УЧАСТНИКИ';
         nasralBtn.disabled = false;
     });
 
@@ -286,7 +286,7 @@ function buildStandaloneMultiView() {
     settingsPanel.append(
         createCheckbox('Заглушать остальные окна при увеличении', isFocusMuteActive, v => { isFocusMuteActive = v; localStorage.setItem('grmp_focus_mute', v); }),
         createCheckbox('Чат в полноэкранном режиме', isFullscreenChatEnabled, v => { isFullscreenChatEnabled = v; localStorage.setItem('grmp_fs_chat', v); }),
-        createCheckbox('Участники NASRAL 2026', isNasralEnabled, v => { isNasralEnabled = v; localStorage.setItem('grmp_nasral_btn', v); rebuildHeader(); }),
+        createCheckbox('Кнопка Участники NASRAL', isNasralEnabled, v => { isNasralEnabled = v; localStorage.setItem('grmp_nasral_btn', v); rebuildHeader(); }),
         createCheckbox('Кнопка обновления КИК', isRefreshKickEnabled, v => { isRefreshKickEnabled = v; localStorage.setItem('grmp_ref_kick', v); rebuildHeader(); }),
         createCheckbox('Кнопка обновления Твич', isRefreshTwitchEnabled, v => { isRefreshTwitchEnabled = v; localStorage.setItem('grmp_ref_twitch', v); rebuildHeader(); }),
         createCheckbox('Кнопка закрытия оффлайна', isCloseOfflineBtnEnabled, v => { isCloseOfflineBtnEnabled = v; localStorage.setItem('grmp_close_offline_btn', v); rebuildHeader(); })
@@ -606,7 +606,7 @@ function openMultiView() { window.open('https://www.twitch.tv/directory?grmp_mv=
 function addTriggerBtn() {
     const parent = $S('.top-nav__prime');
     if (!parent || $S('.grmp-trigger-btn')) return;
-    const trigger = $C('div', { className: 'grmp-trigger-btn', title: 'Открыть мультиокно', innerText: 'NASRAL' }, {
+    const trigger = $C('div', { className: 'grmp-trigger-btn', title: 'Открыть мультиокно', innerText: 'УЧАСТНИКИ' }, {
         cursor: 'pointer', padding: '8px 16px', background: '#e91916', color: '#fff',
         borderRadius: '4px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
         marginRight: '12px', userSelect: 'none', fontWeight: '900', fontSize: '14px', letterSpacing: '1px'
