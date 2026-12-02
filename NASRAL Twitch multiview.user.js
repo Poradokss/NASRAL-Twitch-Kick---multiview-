@@ -2,7 +2,7 @@
 // @name         NASRAL Twitch, Kick, VK - multiview
 // @name:ru      НАСРАЛ твич, кик, вк - мультиокно
 // @namespace    NASRAL
-// @version      10.38
+// @version      10.40
 // @description  Multiview
 // @description:ru   Мультиокно
 // @author       Poradokss
@@ -252,7 +252,7 @@ function buildStandaloneMultiView() {
         [ "https://www.twitch.tv/Dawgonosik", "https://kick.com/Dawgonosik" ],
         [ "https://kick.com/vjlinktopgamer", "https://www.twitch.tv/vjlinktopgamer" ],
         "https://kick.com/gladvalakaspwnz", "https://www.twitch.tv/viktorzu",
-        [ "https://www.twitch.tv/charmy_games", "https://live.vkvideo.ru/charmygames" ],
+        [ "https://www.twitch.tv/charmy_games", "https://kick.com/charmy-games", "https://live.vkvideo.ru/charmygames" ],
         [ "https://www.twitch.tv/melharucos", "https://live.vkvideo.ru/melharucos" ],
         "https://www.twitch.tv/lasqa", "https://www.twitch.tv/karmikkoala",
         "https://www.twitch.tv/nenormova", "https://kick.com/ozon689games3",
