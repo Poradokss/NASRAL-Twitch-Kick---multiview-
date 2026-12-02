@@ -2,10 +2,10 @@
 // @name         NASRAL Twitch, Kick, VK - multiview
 // @name:ru      НАСРАЛ твич, кик, вк - мультиокно
 // @namespace    NASRAL
-// @version      10.40
+// @version      10.41
 // @description  Multiview
 // @description:ru   Мультиокно
-// @author       Poradokss
+// @author       Poradoks
 // @match        https://www.twitch.tv/*
 // @match        https://player.twitch.tv/*
 // @match        https://kick.com/*
@@ -256,7 +256,9 @@ function buildStandaloneMultiView() {
         [ "https://www.twitch.tv/melharucos", "https://live.vkvideo.ru/melharucos" ],
         "https://www.twitch.tv/lasqa", "https://www.twitch.tv/karmikkoala",
         "https://www.twitch.tv/nenormova", "https://kick.com/ozon689games3",
-        "https://www.twitch.tv/praden", "https://www.twitch.tv/arrowwoods", "https://www.twitch.tv/alinarinrin",
+        "https://www.twitch.tv/praden",
+        [ "https://www.twitch.tv/arrowwoods", "https://live.vkvideo.ru/arrowwoods" ],
+        [ "https://www.twitch.tv/alinarinrin", "https://kick.com/AlinaRin", "https://live.vkvideo.ru/alinarinrin" ],
         "https://www.twitch.tv/dunduk"
     ];
 
@@ -728,7 +730,7 @@ function buildStandaloneMultiView() {
 
     gridSelect.onchange = () => { removeFocus(); container.className = `grid-mode ${gridSelect.value === 'Auto' ? 'grid-auto' : 'grid-' + gridSelect.value.toLowerCase()}`; };
 
-    activeListBtn.onclick = e => {
+    activeListPanel.onclick = e => {
         e.stopPropagation();
         activeListPanel.style.display = activeListPanel.style.display === 'flex' ? 'none' : 'flex';
         if (activeListPanel.style.display === 'flex') updateActiveList();
