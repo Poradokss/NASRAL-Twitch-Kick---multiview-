@@ -2,7 +2,7 @@
 // @name         NASRAL Twitch, Kick, VK - multiview
 // @name:ru      НАСРАЛ твич, кик, вк - мультиокно
 // @namespace    NASRAL
-// @version      10.36
+// @version      10.38
 // @description  Multiview
 // @description:ru   Мультиокно
 // @author       Poradokss
@@ -256,7 +256,8 @@ function buildStandaloneMultiView() {
         [ "https://www.twitch.tv/melharucos", "https://live.vkvideo.ru/melharucos" ],
         "https://www.twitch.tv/lasqa", "https://www.twitch.tv/karmikkoala",
         "https://www.twitch.tv/nenormova", "https://kick.com/ozon689games3",
-        "https://www.twitch.tv/praden", "https://www.twitch.tv/arrowwoods", "https://www.twitch.tv/alinarinrin"
+        "https://www.twitch.tv/praden", "https://www.twitch.tv/arrowwoods", "https://www.twitch.tv/alinarinrin",
+        "https://www.twitch.tv/dunduk"
     ];
 
     nasralBtn.addEventListener('click', async () => {
@@ -373,12 +374,15 @@ function buildStandaloneMultiView() {
     let isRefreshTwitchEnabled = localStorage.getItem('grmp_ref_twitch') === 'true';
     let isRefreshVkEnabled = localStorage.getItem('grmp_ref_vk') === 'true';
     let isCloseOfflineBtnEnabled = localStorage.getItem('grmp_close_offline_btn') === 'true';
+    let isEventBtnEnabled = localStorage.getItem('grmp_event_btn') !== 'false';
+    let isFocusZoomEnabled = localStorage.getItem('grmp_focus_zoom') !== 'false';
     let isFullscreenChatEnabled = JSON.parse(localStorage.getItem('grmp_fs_chat') || 'false');
     let isFocusMuteActive = JSON.parse(localStorage.getItem('grmp_focus_mute') || 'false');
 
     function rebuildHeader() {
         header.innerHTML = '';
-        header.append(input, addBtn, listBtn, activeListBtn, eventIconBtn);
+        header.append(input, addBtn, listBtn, activeListBtn);
+        if (isEventBtnEnabled) header.appendChild(eventIconBtn);
         if (isNasralEnabled) header.appendChild(nasralBtn);
         if (isRefreshKickEnabled) header.appendChild(refreshKickBtn);
         if (isRefreshTwitchEnabled) header.appendChild(refreshTwitchBtn);
@@ -410,6 +414,12 @@ function buildStandaloneMultiView() {
     settingsPanel.append(
         createCheckbox('Заглушать остальные окна при увеличении', isFocusMuteActive, v => { isFocusMuteActive = v; localStorage.setItem('grmp_focus_mute', v); }),
         createCheckbox('Чат в полноэкранном режиме', isFullscreenChatEnabled, v => { isFullscreenChatEnabled = v; localStorage.setItem('grmp_fs_chat', v); }),
+        createCheckbox('Увеличение по клику (Фулскрин)', isFocusZoomEnabled, v => {
+            isFocusZoomEnabled = v;
+            localStorage.setItem('grmp_focus_zoom', v);
+            container.querySelectorAll('.grmp-focus-overlay').forEach(el => el.style.pointerEvents = v ? 'auto' : 'none');
+        }),
+        createCheckbox('Кнопка Эвент (nasral.pro)', isEventBtnEnabled, v => { isEventBtnEnabled = v; localStorage.setItem('grmp_event_btn', v); rebuildHeader(); }),
         createCheckbox('Кнопка Участники NASRAL', isNasralEnabled, v => { isNasralEnabled = v; localStorage.setItem('grmp_nasral_btn', v); rebuildHeader(); }),
         createCheckbox('Кнопка обновления КИК', isRefreshKickEnabled, v => { isRefreshKickEnabled = v; localStorage.setItem('grmp_ref_kick', v); rebuildHeader(); }),
         createCheckbox('Кнопка обновления Твич', isRefreshTwitchEnabled, v => { isRefreshTwitchEnabled = v; localStorage.setItem('grmp_ref_twitch', v); rebuildHeader(); }),
@@ -530,7 +540,6 @@ function buildStandaloneMultiView() {
             .grid-5x5 { grid-template-columns: repeat(5, 1fr); }
             .grmp-mv-window { background: #000; overflow: hidden; box-sizing: border-box; display: flex; flex-direction: column; position: relative; width: 100% !important; height: auto !important; aspect-ratio: 16/9; }
             .grmp-mv-window.focused { position: fixed !important; top: 2vh !important; left: 2vw !important; width: 96vw !important; height: 96vh !important; z-index: 2147483647 !important; aspect-ratio: auto; }
-            /* Отступ для фулскрина под чат Твича (395px + рамка) */
             .grmp-mv-window.focused.with-chat { width: calc(96vw - 410px) !important; }
             .grmp-top-controls { position: absolute; top: 6px; left: 8px; right: 8px; display: flex; justify-content: space-between; z-index: 20; opacity: 0; transition: opacity 0.2s; pointer-events: none; }
             .grmp-mv-window:hover:not(.focused) .grmp-top-controls { opacity: 1; pointer-events: auto; }
@@ -562,7 +571,6 @@ function buildStandaloneMultiView() {
         if (isFocusMuteActive) applyMasterVolume();
     }
 
-    // Закрытие только чата без сброса фокуса/фулскрина окна
     function closeChat() {
         fsChatContainer.style.display = 'none';
         fsChatContainer.innerHTML = '';
@@ -581,7 +589,6 @@ function buildStandaloneMultiView() {
         const winId = win.dataset.wid;
 
         if (platform === 'twitch') {
-            // Если чат Твича уже открыт — закрываем только его, оставляя окно в фокусе (фулскрине)
             if (fsChatContainer.style.display === 'block') {
                 closeChat();
             } else {
@@ -596,7 +603,6 @@ function buildStandaloneMultiView() {
                 win.classList.remove('with-chat');
             } else {
                 win.classList.add('with-chat');
-                // Ширина чата Кика уменьшена до 340px, чтобы не перекрывать фулскрин
                 const pWidth = 340;
                 const pLeft = window.screenX + window.outerWidth - pWidth - 5;
                 kickChatWindows[winId] = window.open(`https://kick.com/popout/${channel}/chat`, `kick_chat_${channel}`, `width=${pWidth},height=850,left=${pLeft},top=${window.screenY + 150},resizable,scrollbars=yes`);
@@ -605,6 +611,7 @@ function buildStandaloneMultiView() {
     }
 
     function setFocused(win) {
+        if (!isFocusZoomEnabled) return;
         if (focusedWindow && focusedWindow !== win) removeFocus();
         focusedWindow = win;
         win.classList.add('focused');
@@ -704,8 +711,15 @@ function buildStandaloneMultiView() {
             wrapper.appendChild(volContainer);
         }
 
-        const overlay = $C('div', { className: 'grmp-focus-overlay' + (info.platform === 'vk' ? ' vk-overlay' : '') });
-        overlay.onclick = e => { e.stopPropagation(); if (focusedWindow === wrapper) removeFocus(); else if (!focusedWindow) setFocused(wrapper); };
+        const overlay = $C('div', { className: 'grmp-focus-overlay' + (info.platform === 'vk' ? ' vk-overlay' : '') }, {
+            pointerEvents: isFocusZoomEnabled ? 'auto' : 'none'
+        });
+        overlay.onclick = e => {
+            e.stopPropagation();
+            if (!isFocusZoomEnabled) return;
+            if (focusedWindow === wrapper) removeFocus();
+            else if (!focusedWindow) setFocused(wrapper);
+        };
         wrapper.appendChild(overlay);
 
         container.appendChild(wrapper);
@@ -755,7 +769,7 @@ function openMultiView() { window.open('https://www.twitch.tv/directory?grmp_mv=
 function addTriggerBtn() {
     const parent = $S('.top-nav__prime');
     if (!parent || $S('.grmp-trigger-btn')) return;
-    const trigger = $C('div', { className: 'grmp-trigger-btn', title: 'Открыть мультиокно', innerText: 'УЧАСТНИКИ' }, {
+    const trigger = $C('div', { className: 'grmp-trigger-btn', title: 'Открыть мультиокно', innerText: 'NASRAL' }, {
         cursor: 'pointer', padding: '8px 16px', background: '#e91916', color: '#fff',
         borderRadius: '4px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
         marginRight: '12px', userSelect: 'none', fontWeight: '900', fontSize: '14px', letterSpacing: '1px'
