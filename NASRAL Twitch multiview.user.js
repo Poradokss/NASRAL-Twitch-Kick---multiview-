@@ -2,7 +2,7 @@
 // @name         NASRAL Twitch, Kick, VK - multiview
 // @name:ru      НАСРАЛ твич, кик, вк - мультиокно
 // @namespace    NASRAL
-// @version      10.82
+// @version      10.88
 // @description  Multiview
 // @description:ru   Мультиокно
 // @author       Poradokss
@@ -18,6 +18,8 @@
 // @connect      api.live.vkvideo.ru
 // @connect      kick.com
 // @connect      decapi.me
+// @connect      api.ivr.fi
+// @connect      ivr.fi
 // @downloadURL https://update.greasyfork.org/scripts/608378/NASRAL%20Twitch%2C%20Kick%20-%20multiview.user.js
 // @updateURL https://update.greasyfork.org/scripts/608378/NASRAL%20Twitch%2C%20Kick%20-%20multiview.meta.js
 // ==/UserScript==
@@ -48,7 +50,7 @@ function setCachedStatus(key, status) {
 }
 
 // ==========================================
-// Универсальный fetch с таймаутом
+// Универсальный fetch с таймаутом (fallback)
 // ==========================================
 async function fetchWithTimeout(resource, options = {}, timeout = 4000) {
     const controller = new AbortController();
@@ -64,23 +66,18 @@ async function fetchWithTimeout(resource, options = {}, timeout = 4000) {
 }
 
 // ==========================================
-// GM_xmlhttpRequest для обхода CORS (VK)
+// GM_xmlhttpRequest для обхода CSP и CORS
 // ==========================================
 function gmFetch(url, headers = {}) {
     return new Promise((resolve, reject) => {
         if (typeof GM_xmlhttpRequest !== 'function') {
-            fetchWithTimeout(url, { headers, mode: 'cors' }).then(resolve).catch(reject);
+            fetchWithTimeout(url, { headers }).then(resolve).catch(reject);
             return;
         }
         GM_xmlhttpRequest({
             method: 'GET',
             url: url,
-            headers: {
-                'Origin': 'https://live.vkvideo.ru',
-                'Referer': 'https://live.vkvideo.ru/',
-                'X-App': 'streams_web',
-                ...headers
-            },
+            headers: headers,
             timeout: 5000,
             onload: (res) => {
                 resolve({
@@ -97,9 +94,7 @@ function gmFetch(url, headers = {}) {
 }
 
 // ==========================================
-// Логика внутри iframe (Twitch & Kick).
-// Это тот самый фикс от сброса громкости при ресайзе —
-// оставляем его, но БЕЗ ретраев со стороны родителя.
+// Логика внутри iframe (Twitch & Kick с защитой от сброса)
 // ==========================================
 if (location.hostname.includes('player.kick.com') || location.hostname.includes('player.twitch.tv')) {
     let desiredVolume = 1;
@@ -118,8 +113,6 @@ if (location.hostname.includes('player.kick.com') || location.hostname.includes(
         document.querySelectorAll('video').forEach(applyVolumeToVideo);
     }
 
-    // Плеер пытается изменить громкость/мьют — мгновенно откатываем.
-    // Срабатывает синхронно в capture-фазе, поэтому окно "громко" = микросекунды.
     document.addEventListener('volumechange', (e) => {
         const v = e.target;
         if (!v || v.tagName !== 'VIDEO') return;
@@ -128,7 +121,6 @@ if (location.hostname.includes('player.kick.com') || location.hostname.includes(
         }
     }, true);
 
-    // Плеер пересоздал <video> (типично для Kick при ресайзе) — применяем к новому
     new MutationObserver((mutations) => {
         for (const m of mutations) {
             for (const node of m.addedNodes) {
@@ -140,8 +132,7 @@ if (location.hostname.includes('player.kick.com') || location.hostname.includes(
         }
     }).observe(document.documentElement, { childList: true, subtree: true });
 
-    // Страховка на случай, если событие не поймали
-    setInterval(applyVolumeToAll, 1000);
+    setInterval(applyVolumeToAll, 2500);
 
     window.addEventListener('message', (e) => {
         if (!e.data) return;
@@ -219,19 +210,29 @@ async function checkStreamLiveStatus(info) {
     let result = false;
     if (info.platform === 'kick') {
         try {
-            const res = await fetchWithTimeout(`https://kick.com/api/v2/channels/${info.name}`, {}, 4000);
+            const res = await gmFetch(`https://kick.com/api/v2/channels/${info.name}`);
             const data = await res.json();
             result = Boolean(data?.livestream);
         } catch (e) {}
     } else if (info.platform === 'twitch') {
         try {
-            const res = await fetchWithTimeout(`https://decapi.me/twitch/uptime/${info.name}`, {}, 3000);
-            const text = await res.text();
-            result = Boolean(text && !/offline|does not exist|not found|error/i.test(text));
-        } catch (e) {}
+            const res = await gmFetch(`https://api.ivr.fi/v2/twitch/user?login=${info.name}`);
+            const data = await res.json();
+            result = Boolean(data && data[0] && data[0].stream !== null);
+        } catch (e) {
+            try {
+                const res = await gmFetch(`https://decapi.me/twitch/uptime/${info.name}`);
+                const text = await res.text();
+                result = Boolean(text && !/offline|does not exist|not found|error/i.test(text));
+            } catch (err) {}
+        }
     } else if (info.platform === 'vk') {
         try {
-            const res = await gmFetch(`https://api.live.vkvideo.ru/v1/blog/${info.name}/public_video_stream`, {});
+            const res = await gmFetch(`https://api.live.vkvideo.ru/v1/blog/${info.name}/public_video_stream`, {
+                'Origin': 'https://live.vkvideo.ru',
+                'Referer': 'https://live.vkvideo.ru/',
+                'X-App': 'streams_web'
+            });
             if (res.ok) {
                 const data = await res.json();
                 result = Boolean(data?.is_live || data?.isOnline || data?.live || data?.live === 1 || data?.stream?.is_live || data?.stream?.isOnline || data?.live_status === 'started' || data?.data?.is_live);
@@ -249,9 +250,12 @@ async function checkStreamLiveStatus(info) {
 // Страница Multi View
 // ==========================================
 function buildStandaloneMultiView() {
-    if (!d.body) { setTimeout(buildStandaloneMultiView, 0); return; }
+    if (!d.body) {
+        d.documentElement.innerHTML = '<body></body>';
+    } else {
+        d.body.innerHTML = '';
+    }
 
-    d.body.innerHTML = '';
     Object.assign(d.body.style, { background: '#18181b', margin: '0', overflowY: 'auto', fontFamily: 'Inter, sans-serif' });
 
     let links = [];
@@ -383,10 +387,6 @@ function buildStandaloneMultiView() {
         container.querySelectorAll('.grmp-mv-window').forEach(win => applyVolumeToWindow(win));
     }
 
-    // ⬇️ ВАЖНО: НИКАКИХ setTimeout-ретраев здесь. Один postMessage на вызов.
-    // Если добавить ретраи — их finalVol будет устаревшим и после
-    // переключения фокуса прилетит "фокусная" громкость в расфокусе
-    // → слышно как резкий выстрел на ~0.5 с.
     function applyVolumeToWindow(win) {
         if (win.dataset.platform === 'vk') return;
         const iframe = win.querySelector('iframe');
@@ -417,6 +417,7 @@ function buildStandaloneMultiView() {
     let isRefreshVkEnabled = localStorage.getItem('grmp_ref_vk') === 'true';
     let isCloseOfflineBtnEnabled = localStorage.getItem('grmp_close_offline_btn') === 'true';
     let isEventBtnEnabled = localStorage.getItem('grmp_event_btn') !== 'false';
+    let isClearBtnEnabled = localStorage.getItem('grmp_clear_btn') !== 'false';
     let isFocusZoomEnabled = localStorage.getItem('grmp_focus_zoom') !== 'false';
     let isFullscreenChatEnabled = JSON.parse(localStorage.getItem('grmp_fs_chat') || 'false');
     let isFocusMuteActive = JSON.parse(localStorage.getItem('grmp_focus_mute') || 'false');
@@ -430,16 +431,17 @@ function buildStandaloneMultiView() {
         if (isRefreshTwitchEnabled) header.appendChild(refreshTwitchBtn);
         if (isRefreshVkEnabled) header.appendChild(refreshVkBtn);
         if (isCloseOfflineBtnEnabled) header.appendChild(closeOfflineTopBtn);
-        header.append(settingsBtn, gridSelect, masterVolWrap);
+        header.append(gridSelect, masterVolWrap);
 
         const rightGroup = $C('div', {}, { display: 'flex', alignItems: 'center', gap: '8px', marginLeft: 'auto' });
-        rightGroup.append(clearBtn, closeBtn);
+        if (isClearBtnEnabled) rightGroup.appendChild(clearBtn);
+        rightGroup.append(settingsBtn, closeBtn);
         header.appendChild(rightGroup);
     }
     d.body.appendChild(header);
 
     const settingsPanel = $C('div', {}, {
-        display: 'none', position: 'fixed', top: '42px', left: '380px', width: '310px',
+        display: 'none', position: 'fixed', top: '42px', width: '310px',
         background: '#222', border: '1px solid #444', borderRadius: '8px',
         flexDirection: 'column', padding: '12px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', zIndex: '5000',
         color: '#fff', fontSize: '12px', gap: '10px'
@@ -453,7 +455,12 @@ function buildStandaloneMultiView() {
         return lbl;
     };
 
+    const sectionTitle = (text) => {
+        return $C('div', { innerText: text }, { fontWeight: 'bold', color: '#9147ff', marginTop: '6px', borderBottom: '1px solid #333', paddingBottom: '3px', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.5px' });
+    };
+
     settingsPanel.append(
+        sectionTitle('Основные настройки'),
         createCheckbox('Заглушать остальные окна при увеличении', isFocusMuteActive, v => { isFocusMuteActive = v; localStorage.setItem('grmp_focus_mute', v); }),
         createCheckbox('Чат в полноэкранном режиме', isFullscreenChatEnabled, v => { isFullscreenChatEnabled = v; localStorage.setItem('grmp_fs_chat', v); }),
         createCheckbox('Увеличение по клику (Фулскрин)', isFocusZoomEnabled, v => {
@@ -461,12 +468,14 @@ function buildStandaloneMultiView() {
             localStorage.setItem('grmp_focus_zoom', v);
             container.querySelectorAll('.grmp-focus-overlay').forEach(el => el.style.pointerEvents = v ? 'auto' : 'none');
         }),
-        createCheckbox('Кнопка Эвент (nasral.pro)', isEventBtnEnabled, v => { isEventBtnEnabled = v; localStorage.setItem('grmp_event_btn', v); rebuildHeader(); }),
-        createCheckbox('Кнопка Участники NASRAL', isNasralEnabled, v => { isNasralEnabled = v; localStorage.setItem('grmp_nasral_btn', v); rebuildHeader(); }),
-        createCheckbox('Кнопка обновления КИК', isRefreshKickEnabled, v => { isRefreshKickEnabled = v; localStorage.setItem('grmp_ref_kick', v); rebuildHeader(); }),
-        createCheckbox('Кнопка обновления Твич', isRefreshTwitchEnabled, v => { isRefreshTwitchEnabled = v; localStorage.setItem('grmp_ref_twitch', v); rebuildHeader(); }),
-        createCheckbox('Кнопка обновления ВК', isRefreshVkEnabled, v => { isRefreshVkEnabled = v; localStorage.setItem('grmp_ref_vk', v); rebuildHeader(); }),
-        createCheckbox('Кнопка закрытия оффлайна', isCloseOfflineBtnEnabled, v => { isCloseOfflineBtnEnabled = v; localStorage.setItem('grmp_close_offline_btn', v); rebuildHeader(); })
+        sectionTitle('Кнопки'),
+        createCheckbox('Эвент (nasral.pro)', isEventBtnEnabled, v => { isEventBtnEnabled = v; localStorage.setItem('grmp_event_btn', v); rebuildHeader(); }),
+        createCheckbox('Участники NASRAL', isNasralEnabled, v => { isNasralEnabled = v; localStorage.setItem('grmp_nasral_btn', v); rebuildHeader(); }),
+        createCheckbox('Обновление КИК', isRefreshKickEnabled, v => { isRefreshKickEnabled = v; localStorage.setItem('grmp_ref_kick', v); rebuildHeader(); }),
+        createCheckbox('Обновление Твич', isRefreshTwitchEnabled, v => { isRefreshTwitchEnabled = v; localStorage.setItem('grmp_ref_twitch', v); rebuildHeader(); }),
+        createCheckbox('Обновление ВК', isRefreshVkEnabled, v => { isRefreshVkEnabled = v; localStorage.setItem('grmp_ref_vk', v); rebuildHeader(); }),
+        createCheckbox('Закрытие оффлайна', isCloseOfflineBtnEnabled, v => { isCloseOfflineBtnEnabled = v; localStorage.setItem('grmp_close_offline_btn', v); rebuildHeader(); }),
+        createCheckbox('Очистить', isClearBtnEnabled, v => { isClearBtnEnabled = v; localStorage.setItem('grmp_clear_btn', v); rebuildHeader(); })
     );
     d.body.appendChild(settingsPanel);
     rebuildHeader();
@@ -519,12 +528,21 @@ function buildStandaloneMultiView() {
             return;
         }
 
-        const closeOfflineBtn = $C('button', { innerText: '🗑️ Закрыть оффлайн' }, { width: 'calc(100% - 16px)', margin: '8px', padding: '6px', background: '#e55353', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' });
+        const topRow = $C('div', {}, { display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '8px 10px 4px 10px', gap: '8px' });
+        
+        let onlineCount = 0;
+        wins.forEach(w => { if (w.dataset.status === 'online') onlineCount++; });
+        
+        const counterSpan = $C('span', { innerText: `🟢 Онлайн: ${onlineCount} / ${wins.length}` }, { color: '#2ecc71', fontWeight: 'bold', fontSize: '12px' });
+        
+        const closeOfflineBtn = $C('button', { innerText: '🗑️ Закрыть оффлайн' }, { padding: '5px 10px', background: '#e55353', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', fontSize: '11px' });
         closeOfflineBtn.onclick = () => {
             wins.forEach(win => { if (win.dataset.status === 'offline') { if (focusedWindow === win) removeFocus(); win.remove(); } });
             updateStorage(); updateActiveList();
         };
-        activeListPanel.appendChild(closeOfflineBtn);
+
+        topRow.append(counterSpan, closeOfflineBtn);
+        activeListPanel.appendChild(topRow);
 
         wins.forEach(win => {
             const iframe = win.querySelector('iframe');
@@ -540,6 +558,9 @@ function buildStandaloneMultiView() {
             checkStreamLiveStatus(streamInfo).then(isLive => {
                 win.dataset.status = isLive ? 'online' : 'offline';
                 statusDot.style.color = isLive ? '#2ecc71' : '#e55353';
+                let curOnline = 0;
+                container.querySelectorAll('.grmp-mv-window').forEach(w => { if (w.dataset.status === 'online') curOnline++; });
+                counterSpan.innerText = `🟢 Онлайн: ${curOnline} / ${container.querySelectorAll('.grmp-mv-window').length}`;
             });
 
             const actions = $C('div', {}, { display: 'flex', gap: '6px', alignItems: 'center' });
@@ -583,14 +604,17 @@ function buildStandaloneMultiView() {
             .grid-3x3 { grid-template-columns: repeat(3, 1fr); }
             .grid-4x4 { grid-template-columns: repeat(4, 1fr); }
             .grid-5x5 { grid-template-columns: repeat(5, 1fr); }
-            .grmp-mv-window { background: #000; overflow: hidden; box-sizing: border-box; display: flex; flex-direction: column; position: relative; width: 100% !important; height: auto !important; aspect-ratio: 16/9; }
-            .grmp-mv-window.focused { position: fixed !important; top: 2vh !important; left: 2vw !important; width: 96vw !important; height: 96vh !important; z-index: 2147483647 !important; aspect-ratio: auto; }
+            .grmp-mv-window { background: #000; overflow: hidden; box-sizing: border-box; display: flex; flex-direction: column; position: relative; width: 100% !important; height: auto !important; aspect-ratio: 16/9; cursor: grab; }
+            .grmp-mv-window:active { cursor: grabbing; }
+            .grmp-mv-window.dragging { opacity: 0.4; border: 2px dashed #9147ff; }
+            .grmp-mv-window.drag-over { border-top: 4px solid #9147ff; }
+            .grmp-mv-window.focused { position: fixed !important; top: 2vh !important; left: 2vw !important; width: 96vw !important; height: 96vh !important; z-index: 2147483647 !important; aspect-ratio: auto; cursor: default; }
             .grmp-mv-window.focused.with-chat, .grmp-mv-window.focused.with-chat-kick { width: calc(96vw - 410px) !important; }
             .grmp-top-controls { position: absolute; top: 6px; left: 8px; right: 8px; display: flex; justify-content: space-between; z-index: 20; opacity: 0; transition: opacity 0.2s; pointer-events: none; }
             .grmp-mv-window:hover:not(.focused) .grmp-top-controls { opacity: 1; pointer-events: auto; }
             .grmp-mv-window.focused .grmp-top-controls { display: none !important; }
-            .grmp-icon-btn { background: transparent; border: none; color: #fff; cursor: pointer; padding: 4px; font-size: 14px; }
-            .grmp-vol-container { position: absolute; bottom: 10px; left: 10px; z-index: 20; display: flex; align-items: center; gap: 6px; opacity: 0; transition: opacity 0.2s; background: rgba(0,0,0,0.6); padding: 4px 8px; border-radius: 4px; }
+            .grmp-icon-btn { background: transparent; border: none; color: #fff; cursor: pointer; padding: 4px; font-size: 14px; pointer-events: auto; }
+            .grmp-vol-container { position: absolute; bottom: 10px; left: 10px; z-index: 20; display: flex; align-items: center; gap: 6px; opacity: 0; transition: opacity 0.2s; background: rgba(0,0,0,0.6); padding: 4px 8px; border-radius: 4px; pointer-events: auto; }
             .grmp-mv-window:hover .grmp-vol-container, .grmp-mv-window.focused .grmp-vol-container { opacity: 1; }
             input[type="range"] { width: 70px; height: 4px; cursor: pointer; accent-color: #9147ff; background: #555; border-radius: 2px; outline: none; appearance: none; }
             input[type="range"]::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #fff; cursor: pointer; }
@@ -655,8 +679,8 @@ function buildStandaloneMultiView() {
             } else {
                 win.classList.add('with-chat-kick');
                 const pWidth = 400;
-                const pHeight = Math.round(window.innerHeight * 0.96);
-                const pTop = Math.round((window.screenY ?? 0) + (window.outerHeight - window.innerHeight) + (window.innerHeight * 0.02));
+                const pHeight = Math.round(window.innerHeight * 0.90);
+                const pTop = Math.round((window.screenY ?? 0) + (window.outerHeight - window.innerHeight) + (window.innerHeight * 0.06));
                 const pLeft = Math.round((window.screenX ?? 0) + window.outerWidth - pWidth - 15);
 
                 kickChatWindows[winId] = window.open(
@@ -693,7 +717,7 @@ function buildStandaloneMultiView() {
         if (exists) return null;
 
         const winId = 'win_' + Math.random().toString(36).substr(2, 9);
-        const wrapper = $C('div', { className: 'grmp-mv-window' });
+        const wrapper = $C('div', { className: 'grmp-mv-window' }, { draggable: 'true' });
         wrapper.dataset.url = url;
         wrapper.dataset.platform = info.platform;
         wrapper.dataset.channel = info.name;
@@ -702,6 +726,58 @@ function buildStandaloneMultiView() {
         wrapper.dataset.status = 'unknown';
         wrapper.dataset.title = (info.platform === 'kick' ? '🟢 [KICK] ' : info.platform === 'twitch' ? '🟣 [TW] ' : info.platform === 'vk' ? '🔵 [VK] ' : '🌐 [WEB] ') + info.id;
 
+        let draggedItem = null;
+
+        wrapper.addEventListener('dragstart', (e) => {
+            if (wrapper.classList.contains('focused')) {
+                e.preventDefault();
+                return;
+            }
+            draggedItem = wrapper;
+            e.dataTransfer.effectAllowed = 'move';
+            setTimeout(() => wrapper.classList.add('dragging'), 0);
+        });
+
+        wrapper.addEventListener('dragend', () => {
+            wrapper.classList.remove('dragging');
+            container.querySelectorAll('.grmp-mv-window').forEach(w => w.classList.remove('drag-over'));
+            draggedItem = null;
+            updateStorage();
+            updateActiveList();
+        });
+
+        wrapper.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+        });
+
+        wrapper.addEventListener('dragenter', (e) => {
+            e.preventDefault();
+            if (draggedItem && draggedItem !== wrapper) {
+                wrapper.classList.add('drag-over');
+            }
+        });
+
+        wrapper.addEventListener('dragleave', () => {
+            wrapper.classList.remove('drag-over');
+        });
+
+        wrapper.addEventListener('drop', (e) => {
+            e.preventDefault();
+            wrapper.classList.remove('drag-over');
+            if (draggedItem && draggedItem !== wrapper) {
+                const allWindows = Array.from(container.querySelectorAll('.grmp-mv-window'));
+                const draggedIdx = allWindows.indexOf(draggedItem);
+                const targetIdx = allWindows.indexOf(wrapper);
+
+                if (draggedIdx < targetIdx) {
+                    container.insertBefore(draggedItem, wrapper.nextSibling);
+                } else {
+                    container.insertBefore(draggedItem, wrapper);
+                }
+            }
+        });
+
         checkStreamLiveStatus(info).then(isLive => {
             wrapper.dataset.status = isLive ? 'online' : 'offline';
         });
@@ -709,8 +785,6 @@ function buildStandaloneMultiView() {
         const iframe = $C('iframe', { src: info.embedUrl, frameborder: '0', allowfullscreen: 'true', scrolling: 'no', allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture' }, { width: '100%', height: '100%', border: '0', flex: '1' });
         wrapper.appendChild(iframe);
 
-        // Здесь ретраи допустимы: applyVolumeToWindow пересчитывает finalVol
-        // в момент срабатывания, а не шлёт устаревшее значение.
         iframe.onload = () => {
             setTimeout(() => applyVolumeToWindow(wrapper), 500);
             if (info.platform === 'kick') setTimeout(() => applyVolumeToWindow(wrapper), 1500);
@@ -814,6 +888,12 @@ function buildStandaloneMultiView() {
 
     settingsBtn.onclick = e => {
         e.stopPropagation();
+        // Динамически проверяем: если окно «Активные» открыто, сдвигаем настройки влево
+        if (activeListPanel.style.display === 'flex') {
+            settingsPanel.style.right = '370px';
+        } else {
+            settingsPanel.style.right = '40px';
+        }
         settingsPanel.style.display = settingsPanel.style.display === 'flex' ? 'none' : 'flex';
     };
 
@@ -857,7 +937,11 @@ function addTriggerBtn() {
 }
 
 if (location.search.includes('grmp_mv=true')) {
-    d.readyState === 'loading' ? d.addEventListener('DOMContentLoaded', buildStandaloneMultiView) : buildStandaloneMultiView();
+    if (d.readyState === 'loading') {
+        d.addEventListener('DOMContentLoaded', buildStandaloneMultiView);
+    } else {
+        buildStandaloneMultiView();
+    }
 } else if (location.hostname.includes('twitch.tv')) {
     w.addEventListener('load', addTriggerBtn, { once: true });
     setTimeout(addTriggerBtn, 2000);
