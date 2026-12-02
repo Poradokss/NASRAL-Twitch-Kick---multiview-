@@ -2,10 +2,10 @@
 // @name         NASRAL Twitch, Kick, VK - multiview
 // @name:ru      НАСРАЛ твич, кик, вк - мультиокно
 // @namespace    NASRAL
-// @version      10.41
+// @version      10.67
 // @description  Multiview
 // @description:ru   Мультиокно
-// @author       Poradoks
+// @author       Poradokss
 // @match        https://www.twitch.tv/*
 // @match        https://player.twitch.tv/*
 // @match        https://kick.com/*
@@ -32,10 +32,10 @@ let $C = (tag, props = {}, styles = {}) => {
 };
 
 // ==========================================
-// Кэш статусов (30 секунд)
+// Кэш статусов (15 секунд)
 // ==========================================
 const statusCache = new Map();
-const CACHE_TTL = 30000;
+const CACHE_TTL = 15000;
 
 function getCachedStatus(key) {
     const entry = statusCache.get(key);
@@ -50,7 +50,7 @@ function setCachedStatus(key, status) {
 // ==========================================
 // Универсальный fetch с таймаутом
 // ==========================================
-async function fetchWithTimeout(resource, options = {}, timeout = 5000) {
+async function fetchWithTimeout(resource, options = {}, timeout = 4000) {
     const controller = new AbortController();
     const id = setTimeout(() => controller.abort(), timeout);
     try {
@@ -81,7 +81,7 @@ function gmFetch(url, headers = {}) {
                 'X-App': 'streams_web',
                 ...headers
             },
-            timeout: 7000,
+            timeout: 5000,
             onload: (res) => {
                 resolve({
                     ok: res.status >= 200 && res.status < 300,
@@ -104,9 +104,24 @@ if (location.hostname.includes('player.kick.com') || location.hostname.includes(
         if (!e.data) return;
         const video = document.querySelector('video');
         if (!video) return;
-        if (e.data.type === 'setVolume') video.volume = parseFloat(e.data.volume);
+        if (e.data.type === 'setVolume') {
+            const targetVol = parseFloat(e.data.volume);
+            video.volume = targetVol;
+            video.muted = (targetVol === 0 || e.data.muted === true);
+        }
         if (e.data.type === 'togglePlay') video.paused ? video.play() : video.pause();
     });
+
+    setInterval(() => {
+        const video = document.querySelector('video');
+        if (video && video.dataset.targetVolume !== undefined) {
+            const target = parseFloat(video.dataset.targetVolume);
+            if (video.volume !== target) {
+                video.volume = target;
+                video.muted = (target === 0);
+            }
+        }
+    }, 300);
 }
 
 // ==========================================
@@ -119,14 +134,14 @@ function parseStreamLink(raw) {
 
         if (u.hostname.includes('twitch.tv')) {
             const m = u.pathname.match(/^\/videos\/(\d+)/);
-            if (m) return { platform: 'twitch', type: 'video', id: 'v' + m[1], name: m[1], url: cleanRaw, embedUrl: `https://player.twitch.tv/?video=${m[1]}&parent=${location.hostname}` };
+            if (m) return { platform: 'twitch', type: 'video', id: 'v' + m[1], name: m[1], url: cleanRaw, embedUrl: `https://player.twitch.tv/?video=${m[1]}&parent=${location.hostname}&muted=true` };
             const ch = u.pathname.split('/').filter(Boolean)[0];
-            if (ch && ch !== 'directory') return { platform: 'twitch', type: 'channel', id: ch, name: ch, url: cleanRaw, embedUrl: `https://player.twitch.tv/?channel=${ch}&parent=${location.hostname}` };
+            if (ch && ch !== 'directory') return { platform: 'twitch', type: 'channel', id: ch, name: ch, url: cleanRaw, embedUrl: `https://player.twitch.tv/?channel=${ch}&parent=${location.hostname}&muted=true` };
         }
 
         if (u.hostname.includes('kick.com')) {
             const ch = u.pathname.split('/').filter(Boolean)[0];
-            if (ch) return { platform: 'kick', type: 'channel', id: ch, name: ch, url: cleanRaw, embedUrl: `https://player.kick.com/${ch}` };
+            if (ch) return { platform: 'kick', type: 'channel', id: ch, name: ch, url: cleanRaw, embedUrl: `https://player.kick.com/${ch}?muted=true` };
         }
 
         if (u.hostname.includes('live.vkvideo.ru') || u.hostname.includes('vkvideo.ru')) {
@@ -165,39 +180,33 @@ async function checkStreamLiveStatus(info) {
 
     if (info.platform === 'kick') {
         try {
-            const res = await fetchWithTimeout(`https://kick.com/api/v2/channels/${info.name}`, {}, 5000);
+            const res = await fetchWithTimeout(`https://kick.com/api/v2/channels/${info.name}`, {}, 4000);
             const data = await res.json();
             result = Boolean(data?.livestream);
         } catch (e) { result = false; }
     } else if (info.platform === 'twitch') {
         try {
-            const res = await fetchWithTimeout(`https://decapi.me/twitch/uptime/${info.name}`, {}, 4000);
+            const res = await fetchWithTimeout(`https://decapi.me/twitch/uptime/${info.name}`, {}, 3000);
             const text = await res.text();
-            result = Boolean(text && !text.toLowerCase().includes('offline') && !text.toLowerCase().includes('does not exist') && !text.toLowerCase().includes('not found'));
-        } catch (e) { result = false; }
+            if (text && !text.toLowerCase().includes('offline') && !text.toLowerCase().includes('does not exist') && !text.toLowerCase().includes('not found') && !text.toLowerCase().includes('error')) {
+                result = true;
+            } else {
+                result = false;
+            }
+        } catch (e) {
+            result = false;
+        }
     } else if (info.platform === 'vk') {
         const primaryUrl = `https://api.live.vkvideo.ru/v1/blog/${info.name}/public_video_stream`;
-        const fallbackUrl = `https://api.live.vkvideo.ru/v1/catalog/public_video_streams/${info.name}/`;
-
-        for (const url of [primaryUrl, fallbackUrl]) {
-            try {
-                const res = await gmFetch(url, {});
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data?.is_live === true || data?.isOnline === true || data?.live === true || data?.live === 1 || data?.stream?.is_live === true || data?.stream?.isOnline === true || data?.live_status === 'started' || data?.data?.is_live === true) {
-                        result = true;
-                        break;
-                    }
-                }
-            } catch (e) {}
-        }
-    } else if (info.platform === 'external') {
-        if (!info.url.includes('w.tv')) {
-            try {
-                const res = await fetchWithTimeout(info.url, { method: 'HEAD', mode: 'no-cors' }, 3000);
-                result = res.ok || res.type === 'opaque';
-            } catch (e) { result = false; }
-        }
+        try {
+            const res = await gmFetch(primaryUrl, {});
+            if (res.ok) {
+                const data = await res.json();
+                result = Boolean(data?.is_live === true || data?.isOnline === true || data?.live === true || data?.live === 1 || data?.stream?.is_live === true || data?.stream?.isOnline === true || data?.live_status === 'started' || data?.data?.is_live === true);
+            }
+        } catch (e) { result = false; }
+    } else {
+        result = true;
     }
 
     setCachedStatus(cacheKey, result);
@@ -291,7 +300,11 @@ function buildStandaloneMultiView() {
         container.querySelectorAll('.grmp-mv-window').forEach(win => {
             if (win.dataset.platform === 'kick') {
                 const iframe = win.querySelector('iframe');
-                if (iframe) { iframe.src = iframe.src; applyVolumeToWindow(win); }
+                if (iframe) {
+                    iframe.src = iframe.src;
+                    applyVolumeToWindow(win);
+                    setTimeout(() => applyVolumeToWindow(win), 800);
+                }
             }
         });
     });
@@ -301,7 +314,11 @@ function buildStandaloneMultiView() {
         container.querySelectorAll('.grmp-mv-window').forEach(win => {
             if (win.dataset.platform === 'twitch') {
                 const iframe = win.querySelector('iframe');
-                if (iframe) { iframe.src = iframe.src; applyVolumeToWindow(win); }
+                if (iframe) {
+                    iframe.src = iframe.src;
+                    applyVolumeToWindow(win);
+                    setTimeout(() => applyVolumeToWindow(win), 800);
+                }
             }
         });
     });
@@ -324,7 +341,8 @@ function buildStandaloneMultiView() {
                 win.remove();
             }
         });
-        updateStorage(); updateActiveList();
+        updateStorage();
+        updateActiveList();
     });
 
     const settingsBtn = $C('button', { innerText: '⚙️ Настройки' }, { ...btnStyle, background: '#2a2a2d', color: '#fff', border: '1px solid #444' });
@@ -348,6 +366,9 @@ function buildStandaloneMultiView() {
         container.querySelectorAll('.grmp-mv-window').forEach(win => applyVolumeToWindow(win));
     }
 
+    // ==========================================
+    // ЛОГИКА ГРОМКОСТИ С УЧЕТОМ ФУЛЛСКРИНА И МАСТЕРА
+    // ==========================================
     function applyVolumeToWindow(win) {
         if (win.dataset.platform === 'vk') return;
 
@@ -355,10 +376,33 @@ function buildStandaloneMultiView() {
         const slider = win.querySelector('.grmp-vol-container input[type="range"]');
         if (!iframe || !slider) return;
 
-        const vol = (win.dataset.muted === 'true') ? 0 : (parseFloat(slider.value) * (win === focusedWindow ? 1 : parseFloat(masterVolSlider.value)));
-        const finalVol = isFocusMuteActive && focusedWindow && win !== focusedWindow ? 0 : vol;
+        const masterVal = parseFloat(masterVolSlider.value);
+        const sliderVal = parseFloat(slider.value);
 
-        try { iframe.contentWindow.postMessage({ type: 'setVolume', volume: finalVol }, '*'); } catch (e) {}
+        const isFocused = (win === focusedWindow);
+
+        let finalVol = 0;
+        let isMuted = false;
+
+        if (isFocused) {
+            // ФУЛЛСКРИН: Стрим полностью независим от master volume
+            isMuted = (win.dataset.muted === 'true') || (sliderVal === 0);
+            finalVol = isMuted ? 0 : sliderVal;
+        } else {
+            // СЕТКА: Громкость стрима = его ползунок * master volume
+            isMuted = (win.dataset.muted === 'true') || (sliderVal === 0) || (masterVal === 0);
+            finalVol = isMuted ? 0 : (sliderVal * masterVal);
+        }
+
+        const finalVolWithFocusMute = (isFocusMuteActive && focusedWindow && !isFocused) ? 0 : finalVol;
+
+        try {
+            iframe.contentWindow.postMessage({
+                type: 'setVolume',
+                volume: finalVolWithFocusMute,
+                muted: finalVolWithFocusMute === 0
+            }, '*');
+        } catch (e) {}
     }
 
     muteIcon.addEventListener('click', () => {
@@ -441,7 +485,6 @@ function buildStandaloneMultiView() {
     const container = $C('div', { className: 'grid-mode grid-auto' }, { paddingTop: '36px', minHeight: '100vh', boxSizing: 'border-box', position: 'relative' });
     d.body.appendChild(container);
 
-    // Чат Твича (ширина 395px)
     const fsChatContainer = $C('div', {}, {
         display: 'none', position: 'fixed', top: '2vh', right: '5px', width: '395px', height: '96vh',
         background: '#0f0f13', zIndex: '2147483647', borderRadius: '8px', overflow: 'hidden', border: '1px solid #2a2a2d'
@@ -479,7 +522,8 @@ function buildStandaloneMultiView() {
         const closeOfflineBtn = $C('button', { innerText: '🗑️ Закрыть оффлайн' }, { width: 'calc(100% - 16px)', margin: '8px', padding: '6px', background: '#e55353', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' });
         closeOfflineBtn.onclick = () => {
             wins.forEach(win => { if (win.dataset.status === 'offline') { if (focusedWindow === win) removeFocus(); win.remove(); } });
-            updateStorage(); updateActiveList();
+            updateStorage();
+            updateActiveList();
         };
         activeListPanel.appendChild(closeOfflineBtn);
 
@@ -490,13 +534,13 @@ function buildStandaloneMultiView() {
             const winId = win.dataset.wid;
 
             const item = $C('div', {}, { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px', borderBottom: '1px solid #333', color: '#ccc', fontSize: '12px', gap: '8px' });
-            const statusDot = $C('span', { innerText: '●' }, { color: '#666' });
+            const statusDot = $C('span', { innerText: '●' }, { color: win.dataset.status === 'online' ? '#2ecc71' : win.dataset.status === 'offline' ? '#e55353' : '#666' });
             const titleSpan = $C('span', { innerText: win.dataset.title }, { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer', color: '#efeff1', flex: '1' });
             titleSpan.onclick = () => streamInfo?.url && window.open(streamInfo.url, '_blank');
 
             checkStreamLiveStatus(streamInfo).then(isLive => {
-                statusDot.style.color = isLive ? '#2ecc71' : '#7f8c8d';
                 win.dataset.status = isLive ? 'online' : 'offline';
+                statusDot.style.color = isLive ? '#2ecc71' : '#e55353';
             });
 
             const actions = $C('div', {}, { display: 'flex', gap: '6px', alignItems: 'center' });
@@ -515,7 +559,13 @@ function buildStandaloneMultiView() {
             }
 
             const refBtn = $C('button', { innerText: '🔄' }, { background: 'transparent', border: 'none', color: '#ccc', cursor: 'pointer' });
-            refBtn.onclick = () => { if (iframe) { iframe.src = iframe.src; } };
+            refBtn.onclick = () => {
+                if (iframe) {
+                    iframe.src = iframe.src;
+                    applyVolumeToWindow(win);
+                    setTimeout(() => applyVolumeToWindow(win), 800);
+                }
+            };
 
             const delBtn = $C('button', { innerText: '✕' }, { background: 'transparent', border: 'none', color: '#ff5555', cursor: 'pointer', fontWeight: 'bold' });
             delBtn.onclick = () => {
@@ -543,6 +593,7 @@ function buildStandaloneMultiView() {
             .grmp-mv-window { background: #000; overflow: hidden; box-sizing: border-box; display: flex; flex-direction: column; position: relative; width: 100% !important; height: auto !important; aspect-ratio: 16/9; }
             .grmp-mv-window.focused { position: fixed !important; top: 2vh !important; left: 2vw !important; width: 96vw !important; height: 96vh !important; z-index: 2147483647 !important; aspect-ratio: auto; }
             .grmp-mv-window.focused.with-chat { width: calc(96vw - 410px) !important; }
+            .grmp-mv-window.focused.with-chat-kick { width: calc(96vw - 410px) !important; }
             .grmp-top-controls { position: absolute; top: 6px; left: 8px; right: 8px; display: flex; justify-content: space-between; z-index: 20; opacity: 0; transition: opacity 0.2s; pointer-events: none; }
             .grmp-mv-window:hover:not(.focused) .grmp-top-controls { opacity: 1; pointer-events: auto; }
             .grmp-mv-window.focused .grmp-top-controls { display: none !important; }
@@ -564,13 +615,15 @@ function buildStandaloneMultiView() {
             const winId = focusedWindow.dataset.wid;
             if (kickChatWindows[winId] && !kickChatWindows[winId].closed) kickChatWindows[winId].close();
             delete kickChatWindows[winId];
-            focusedWindow.classList.remove('focused', 'with-chat');
-            applyVolumeToWindow(focusedWindow);
+            focusedWindow.classList.remove('focused', 'with-chat', 'with-chat-kick');
+
+            const prevFocused = focusedWindow;
             focusedWindow = null;
+            applyVolumeToWindow(prevFocused);
         }
         if (backdrop) { backdrop.remove(); backdrop = null; }
         closeChat();
-        if (isFocusMuteActive) applyMasterVolume();
+        applyMasterVolume();
     }
 
     function closeChat() {
@@ -582,7 +635,7 @@ function buildStandaloneMultiView() {
             }
             delete kickChatWindows[winId];
         });
-        container.querySelectorAll('.grmp-mv-window').forEach(w => w.classList.remove('with-chat'));
+        container.querySelectorAll('.grmp-mv-window').forEach(w => w.classList.remove('with-chat', 'with-chat-kick'));
     }
 
     function toggleChatForWindow(win) {
@@ -602,12 +655,19 @@ function buildStandaloneMultiView() {
             if (kickChatWindows[winId] && !kickChatWindows[winId].closed) {
                 kickChatWindows[winId].close();
                 delete kickChatWindows[winId];
-                win.classList.remove('with-chat');
+                win.classList.remove('with-chat-kick');
             } else {
-                win.classList.add('with-chat');
-                const pWidth = 340;
-                const pLeft = window.screenX + window.outerWidth - pWidth - 5;
-                kickChatWindows[winId] = window.open(`https://kick.com/popout/${channel}/chat`, `kick_chat_${channel}`, `width=${pWidth},height=850,left=${pLeft},top=${window.screenY + 150},resizable,scrollbars=yes`);
+                win.classList.add('with-chat-kick');
+                const pWidth = 400;
+                const pHeight = Math.round(window.innerHeight * 0.96);
+                const pTop = Math.round(window.screenY + (window.outerHeight - window.innerHeight) + (window.innerHeight * 0.02));
+                const pLeft = Math.round(window.screenX + window.outerWidth - pWidth - 15);
+
+                kickChatWindows[winId] = window.open(
+                    `https://kick.com/popout/${channel}/chat`,
+                    `kick_chat_${channel}`,
+                    `width=${pWidth},height=${pHeight},left=${pLeft},top=${pTop},resizable,scrollbars=yes`
+                );
             }
         }
     }
@@ -643,12 +703,33 @@ function buildStandaloneMultiView() {
         wrapper.dataset.status = 'unknown';
         wrapper.dataset.title = (info.platform === 'kick' ? '🟢 [KICK] ' : info.platform === 'twitch' ? '🟣 [TW] ' : info.platform === 'vk' ? '🔵 [VK] ' : '🌐 [WEB] ') + info.id;
 
+        checkStreamLiveStatus(info).then(isLive => {
+            wrapper.dataset.status = isLive ? 'online' : 'offline';
+        });
+
         const iframe = $C('iframe', { src: info.embedUrl, frameborder: '0', allowfullscreen: 'true', scrolling: 'no', allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture' }, { width: '100%', height: '100%', border: '0', flex: '1' });
         wrapper.appendChild(iframe);
 
+        const applyLoop = () => {
+            applyVolumeToWindow(wrapper);
+        };
+
+        iframe.onload = () => {
+            applyLoop();
+            setTimeout(applyLoop, 500);
+            setTimeout(applyLoop, 1500);
+            setTimeout(applyLoop, 3000);
+        };
+
         const topControls = $C('div', { className: 'grmp-top-controls' });
         const refreshBtn = $C('button', { className: 'grmp-icon-btn', innerText: '🔄' });
-        refreshBtn.onclick = e => { e.stopPropagation(); iframe.src = iframe.src; };
+        refreshBtn.onclick = e => {
+            e.stopPropagation();
+            iframe.src = iframe.src;
+            applyLoop();
+            setTimeout(applyLoop, 500);
+            setTimeout(applyLoop, 1500);
+        };
 
         const closeBtn = $C('button', { className: 'grmp-icon-btn', innerText: '✕' }, { color: '#ff5555' });
         closeBtn.onclick = e => {
@@ -731,6 +812,10 @@ function buildStandaloneMultiView() {
     gridSelect.onchange = () => { removeFocus(); container.className = `grid-mode ${gridSelect.value === 'Auto' ? 'grid-auto' : 'grid-' + gridSelect.value.toLowerCase()}`; };
 
     activeListPanel.onclick = e => {
+        e.stopPropagation();
+    };
+
+    activeListBtn.onclick = e => {
         e.stopPropagation();
         activeListPanel.style.display = activeListPanel.style.display === 'flex' ? 'none' : 'flex';
         if (activeListPanel.style.display === 'flex') updateActiveList();
